@@ -1,8 +1,6 @@
-import { checkInvite, inviteFromRequest } from '../lib/invites.js';
+import { authorize, spend } from '../lib/auth.js';
 import { decide, MAX_PROMPT_LENGTH } from '../lib/decide.js';
-import { limits } from '../lib/limits.js';
-import { day, storeFrom } from '../lib/store.js';
-import { checkToken, isToken } from '../lib/tokens.js';
+import { storeFrom } from '../lib/store.js';
 
 /// POST /api/sort with `Authorization: Bearer <token or invite code>` and
 /// `{ "prompt": "…" }`. Answers `{ category, probabilities }`.
@@ -14,25 +12,9 @@ export async function POST(request, {
   env = process.env, fetch = globalThis.fetch, store = storeFrom(env, fetch), now = new Date(),
 } = {}) {
   const started = Date.now();
-  const credential = inviteFromRequest(request);
-  let who = 'invite=-';
-  let install = null;
-  if (isToken(credential)) {
-    const token = checkToken(credential, { secret: env.TOKEN_SECRET, revoked: env.REVOKED_INSTALLS, now });
-    if (token.error) {
-      const status = token.error === 'not-configured' ? 503 : token.error === 'revoked' ? 403 : 401;
-      return reply(status, { error: token.error }, started, 'install=-');
-    }
-    install = token.id;
-    who = `install=${install}`;
-  } else {
-    const invite = checkInvite(credential, { secret: env.INVITE_SECRET, revoked: env.REVOKED_INVITES });
-    if (invite.error) {
-      const status = invite.error === 'not-configured' ? 503 : invite.error === 'revoked' ? 403 : 401;
-      return reply(status, { error: invite.error }, started, who);
-    }
-    who = `invite=${invite.id}`;
-  }
+  const asker = authorize(request, { env, now });
+  const { who, install } = asker;
+  if (asker.error) return reply(asker.status, { error: asker.error }, started, who);
   if (!env.AI_GATEWAY_API_KEY) return reply(503, { error: 'not-configured' }, started, who);
 
   let prompt;
@@ -45,19 +27,8 @@ export async function POST(request, {
   if (prompt.length > MAX_PROMPT_LENGTH) return reply(413, { error: 'too-long' }, started, who);
 
   if (install) {
-    if (!store) return reply(503, { error: 'not-configured' }, started, who);
-    const { perInstall, total } = limits(env);
-    const today = day(now);
-    let counts;
-    try {
-      counts = await store.countSort({ install, dayKey: today.key, installLimit: perInstall });
-    } catch {
-      // Nothing is asked of the model that couldn't be counted.
-      return reply(503, { error: 'store-unavailable' }, started, who);
-    }
-    const resets = today.resets.toISOString();
-    if (counts.install > perInstall) return reply(429, { error: 'daily-limit', resets }, started, who);
-    if (counts.total > total) return reply(429, { error: 'busy-today', resets }, started, who);
+    const refusal = await spend(install, { env, store, now });
+    if (refusal) return reply(refusal.status, refusal.body, started, who);
   }
 
   let outcome;

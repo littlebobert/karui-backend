@@ -68,6 +68,15 @@ Registering and renewing add 401 `bad-challenge`, `attestation-failed` and `asse
 
 `POST /api/invite` with an invite as its `Authorization` answers `{ "ok": true, "name": "…" }` when the invite works.
 
+## The private route (in testing)
+
+Karui has a second way to ask, not yet in its settings: a decision model that [Tinfoil](https://tinfoil.sh) runs inside a hardware enclave. The app checks the enclave's attestation itself and seals each request to the enclave's key, so this service passes on bytes it can't read.
+
+- `GET /api/tinfoil/router-attestation` and `GET /api/tinfoil/.well-known/tinfoil-attestation` pass on Tinfoil's attestations, so the app talks only to this service. The app verifies them; nothing here is trusted for that.
+- `POST /api/tinfoil/proxy/v1/decisions` takes the same `Authorization: Bearer <token or invite code>` as `/api/sort`, plus `X-Tinfoil-Enclave-Url` naming the router the app verified. It checks the credential, counts the sort against the same daily limits, swaps the credential for the Tinfoil key, and sends the sealed body on. Only Tinfoil's routers are accepted, so the key can't be sent anywhere else.
+- What this service can see of such a request: whose it is, when, and how many bytes went each way. Not the notification, the prompt, the model asked, or the answer.
+- Its own refusals use the codes above, and repeat them in a `Karui-Error` header (with `Karui-Resets` for the daily limits). Anything else is Tinfoil's reply, passed through.
+
 ## Deploying on Vercel
 
 1. Import this repository as a Vercel project. No build step or framework is needed.

@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/api/tinfoil/.well-known/tinfoil-attestation", "destination": "/api/tinfoil/attestation" }
+  ]
+}
