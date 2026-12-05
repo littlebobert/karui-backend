@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { POST as proxy } from '../api/tinfoil/proxy/v1/decisions.js';
+import { POST as chatProxy } from '../api/tinfoil/proxy/v1/chat/completions.js';
 import { GET as routerAttestation } from '../api/tinfoil/router-attestation.js';
 import { GET as enclaveAttestation } from '../api/tinfoil/attestation.js';
 import { mintInvite } from '../lib/invites.js';
@@ -150,6 +151,28 @@ test('says so when it has no Tinfoil key or Tinfoil can’t be reached, and pass
   const upstream = await proxy(request(), { env, fetch: tinfoil(429).fetch, now });
   assert.equal(upstream.status, 429);
   assert.equal(upstream.headers.get('karui-error'), null);
+});
+
+test('the chat route passes sealed bytes to the router’s chat completions, counted like a sort', async () => {
+  const store = memoryStore();
+  const { calls, fetch } = tinfoil();
+  const response = await chatProxy(request({ credential: token }), { env, fetch, store, now });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('ehbp-response-nonce'), 'nonce-1');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, `${router}/v1/chat/completions`);
+  assert.deepEqual(new Uint8Array(calls[0].init.body), sealed);
+  assert.equal(calls[0].init.headers.authorization, 'Bearer tinfoil-key');
+
+  const limited = { ...env, DAILY_LIMIT_PER_INSTALL: '1' };
+  const refused = await chatProxy(request({ credential: token }), { env: limited, fetch, store, now });
+  assert.equal(refused.status, 429);
+  assert.equal(refused.headers.get('karui-error'), 'daily-limit');
+  assert.equal(calls.length, 1);
+
+  const elsewhere = await chatProxy(request({ enclave: 'https://evil.example/v1' }), { env, fetch, now });
+  assert.equal(elsewhere.status, 400);
+  assert.equal(calls.length, 1);
 });
 
 test('relays the router attestation with the router’s name', async () => {
